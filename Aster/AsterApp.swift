@@ -50,10 +50,22 @@ extension UserPreferences.Appearance {
 
 extension Color {
     init(asterHex: String) {
-        let value = UInt32(asterHex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0x9674EF
-        self.init(red: Double(value >> 16 & 255) / 255,
-                  green: Double(value >> 8 & 255) / 255,
-                  blue: Double(value & 255) / 255)
+        let (red, green, blue) = Self.rgb(asterHex)
+        self.init(red: red, green: green, blue: blue)
+    }
+
+    static func contrastingForeground(for hex: String) -> Color {
+        let (red, green, blue) = rgb(hex)
+        func linear(_ value: Double) -> Double {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        return luminance > 0.179 ? .black : .white
+    }
+
+    private static func rgb(_ hex: String) -> (Double, Double, Double) {
+        let value = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0x9674EF
+        return (Double(value >> 16 & 255) / 255, Double(value >> 8 & 255) / 255, Double(value & 255) / 255)
     }
 }
 

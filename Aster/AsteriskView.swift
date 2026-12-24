@@ -114,7 +114,7 @@ struct AsteriskView: View {
                 Button { onSelect(index) } label: {
                     Image(systemName: category.symbolName)
                         .font(.system(size: min(25, max(15, diameter * 0.069)), weight: .semibold))
-                        .foregroundStyle(Color.black.opacity(0.78))
+                        .foregroundStyle(Color.contrastingForeground(for: category.colorHex))
                         .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                         .scaleEffect(!reduceMotion && selected == index ? 1.12 : 1)

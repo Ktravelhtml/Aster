@@ -25,12 +25,11 @@ readonly build_number="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
 signing_dir="$(mktemp -d "$RUNNER_TEMP/aster-testflight.XXXXXX")"
 readonly signing_dir
 readonly keychain="$signing_dir/signing.keychain-db"
-readonly profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-installed_profile=""
+installed_profiles=()
 cleanup() {
-    if [[ -n "$installed_profile" ]]; then
-        rm -f -- "$installed_profile"
-    fi
+    for item in "${installed_profiles[@]}"; do
+        rm -f -- "$item"
+    done
     security delete-keychain "$keychain" >/dev/null 2>&1 || true
     rm -rf -- "$signing_dir"
 }
@@ -51,6 +50,7 @@ unset APPLE_DISTRIBUTION_P12_BASE64 APPLE_APPSTORE_PROFILE_BASE64 ASC_KEY_P8_BAS
 security cms -D -i "$signing_dir/app.mobileprovision" > "$signing_dir/profile.plist"
 python3 - "$signing_dir" "$APPLE_TEAM_ID" "$bundle_id" <<'PY'
 import datetime
+import hashlib
 import pathlib
 import plistlib
 import sys
@@ -72,25 +72,33 @@ if profile["ExpirationDate"] <= datetime.datetime.now(datetime.timezone.utc).rep
 
 profile_uuid = str(uuid.UUID(profile["UUID"])).upper()
 (directory / "profile-uuid").write_text(profile_uuid)
+(directory / "profile-name").write_text(profile["Name"])
+identity = hashlib.sha1(profile["DeveloperCertificates"][0]).hexdigest().upper()
+(directory / "identity").write_text(identity)
 (directory / "export.plist").write_bytes(plistlib.dumps({
     "destination": "upload",
     "method": "app-store-connect",
     "manageAppVersionAndBuildNumber": False,
     "provisioningProfiles": {bundle: profile_uuid},
     "signingStyle": "manual",
-    "signingCertificate": "Apple Distribution",
+    "signingCertificate": identity,
     "teamID": team,
     "testFlightInternalTestingOnly": True,
 }))
 PY
 
 profile_uuid="$(cat "$signing_dir/profile-uuid")"
-mkdir -p "$profile_dir"
-profile_path="$profile_dir/$profile_uuid.mobileprovision"
-if [[ ! -e "$profile_path" ]]; then
-    cp "$signing_dir/app.mobileprovision" "$profile_path"
-    installed_profile="$profile_path"
-fi
+profile_name="$(cat "$signing_dir/profile-name")"
+identity="$(cat "$signing_dir/identity")"
+for profile_dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+    "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+    mkdir -p "$profile_dir"
+    profile_path="$profile_dir/$profile_uuid.mobileprovision"
+    if [[ ! -e "$profile_path" ]]; then
+        cp "$signing_dir/app.mobileprovision" "$profile_path"
+        installed_profiles+=("$profile_path")
+    fi
+done
 
 keychain_password="$(openssl rand -hex 24)"
 security create-keychain -p "$keychain_password" "$keychain"
@@ -105,6 +113,11 @@ unset APPLE_DISTRIBUTION_P12_PASSWORD
 rm -f -- "$signing_dir/distribution.p12"
 security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
 security list-keychains -d user -s "$keychain"
+if ! security find-identity -v -p codesigning "$keychain" | grep -q "$identity"; then
+    echo "::error::The keychain has no valid signing identity matching the certificate embedded in the Aster profile."
+    exit 1
+fi
+echo "Verified the trusted signing identity matches the Aster profile."
 unset keychain_password
 
 # Fail closed if the installed Xcode cannot mark an upload as internal-only.
@@ -119,8 +132,14 @@ run_xcode() {
     local action="$1"
     shift
     if ! xcodebuild "$@" > "$signing_dir/xcode.log" 2>&1; then
-        if grep -qiE 'no signing certificate|no profiles|provisioning profile|code signing is required|code object is not signed' "$signing_dir/xcode.log"; then
-            echo "::error::$action failed signing validation. Check the certificate, matching private key, and Aster profile."
+        if grep -qiE 'no profiles for|no profile for|no provisioning profiles|couldn.t find any.*provisioning profiles' "$signing_dir/xcode.log"; then
+            echo "::error::$action could not locate the installed Aster provisioning profile."
+        elif grep -qiE 'no signing certificate|no matching signing identity' "$signing_dir/xcode.log"; then
+            echo "::error::$action could not use the profile certificate as its signing identity."
+        elif grep -qiE 'doesn.t include.*certificate|does not include.*certificate' "$signing_dir/xcode.log"; then
+            echo "::error::$action found a distribution certificate that is absent from the provisioning profile."
+        elif grep -qiE 'provisioning profile|code signing is required|code object is not signed' "$signing_dir/xcode.log"; then
+            echo "::error::$action rejected the Aster profile's signing settings."
         elif grep -qiE 'authentication|unauthorized|not authenticated' "$signing_dir/xcode.log"; then
             echo "::error::$action failed authentication. Check the App Store Connect API credentials."
         elif grep -qiE 'no suitable application records|app record|bundle identifier.*registered' "$signing_dir/xcode.log"; then
@@ -134,8 +153,9 @@ run_xcode() {
 
 run_xcode "Archive" -project Aster.xcodeproj -scheme Aster -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$signing_dir/Aster.xcarchive" \
-    DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Distribution' \
-    PROVISIONING_PROFILE_SPECIFIER="$profile_uuid" CURRENT_PROJECT_VERSION="$build_number" archive
+    DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" \
+    PROVISIONING_PROFILE_SPECIFIER="$profile_name" OTHER_CODE_SIGN_FLAGS="--keychain $keychain" \
+    CURRENT_PROJECT_VERSION="$build_number" archive
 
 app="$signing_dir/Aster.xcarchive/Products/Applications/Aster.app"
 codesign --verify --strict "$app"

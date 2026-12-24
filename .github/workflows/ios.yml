@@ -1,0 +1,58 @@
+name: iOS Build and Test
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build unsigned device app
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project Aster.xcodeproj -scheme Aster -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO build
+          du -sh build/device/Build/Products/Release-iphoneos/Aster.app
+          ditto -c -k --keepParent build/device/Build/Products/Release-iphoneos/Aster.app build/Aster-unsigned.zip
+      - name: Select an installed iOS simulator
+        id: simulator
+        run: |
+          set -euo pipefail
+          xcrun simctl list -j devices available | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          runtimes = sorted((r for r in devices if ".iOS-" in r), key=lambda r: tuple(map(int, r.split(".iOS-")[1].split("-"))), reverse=True)
+          for runtime in runtimes:
+              for device in devices[runtime]:
+                  if device["name"].startswith("iPhone"):
+                      print("udid=" + device["udid"])
+                      print(device["name"] + " " + runtime, file=sys.stderr)
+                      sys.exit(0)
+          sys.exit("No available iPhone simulator")
+          ' >> "$GITHUB_OUTPUT"
+      - name: Test in iOS Simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -project Aster.xcodeproj -scheme Aster -configuration Debug \
+            -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}' \
+            -derivedDataPath build/simulator -resultBundlePath build/AsterTests.xcresult \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+      - name: Upload build and test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: aster-ios
+          path: |
+            build/Aster-unsigned.zip
+            build/AsterTests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7

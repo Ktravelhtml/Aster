@@ -15,8 +15,8 @@ on:
       signing_mode:
         description: Signing method for TestFlight upload
         type: choice
-        default: automatic
-        options: [automatic, manual]
+        default: manual
+        options: [manual, automatic]
   workflow_run:
     workflows: [iOS Build and Test]
     types: [completed]

@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 readonly bundle_id=com.ktravelhtml.asterlauncher
-readonly signing_mode="${ASTER_SIGNING_MODE:-automatic}"
+readonly signing_mode="${ASTER_SIGNING_MODE:-manual}"
 if [[ "$signing_mode" != automatic && "$signing_mode" != manual ]]; then
     echo "::error::Invalid signing mode: $signing_mode"
     exit 1
@@ -116,7 +116,7 @@ identity = hashlib.sha1(profile["DeveloperCertificates"][0]).hexdigest().upper()
     "destination": "upload",
     "method": "app-store-connect",
     "manageAppVersionAndBuildNumber": False,
-    "provisioningProfiles": {bundle: profile_uuid},
+    "provisioningProfiles": {bundle: profile["Name"]},
     "signingStyle": "manual",
     "signingCertificate": identity,
     "teamID": team,
@@ -250,9 +250,16 @@ else
     fi
 fi
 
-run_xcode "Internal TestFlight upload" -exportArchive -archivePath "$signing_dir/Aster.xcarchive" \
-    -exportOptionsPlist "$signing_dir/export.plist" -exportPath "$signing_dir/export" \
-    -allowProvisioningUpdates -authenticationKeyPath "$key_path" \
-    -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+if [[ "$signing_mode" == automatic && "${ASTER_VALIDATE_SIGNING_ONLY:-false}" != true ]]; then
+    run_xcode "Internal TestFlight upload" -exportArchive -archivePath "$signing_dir/Aster.xcarchive" \
+        -exportOptionsPlist "$signing_dir/export.plist" -exportPath "$signing_dir/export" \
+        -allowProvisioningUpdates -authenticationKeyPath "$key_path" \
+        -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+else
+    run_xcode "Internal TestFlight upload" -exportArchive -archivePath "$signing_dir/Aster.xcarchive" \
+        -exportOptionsPlist "$signing_dir/export.plist" -exportPath "$signing_dir/export" \
+        -authenticationKeyPath "$key_path" \
+        -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+fi
 
 echo "Uploaded Aster build $build_number to App Store Connect for internal TestFlight processing."

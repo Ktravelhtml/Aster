@@ -17,7 +17,7 @@ Asterは、6方向のアスタリスクからアプリやWebサービスを起�
 ## XcodeとGitHub Actions
 
 - macOSでXcode 26以降を使い、`Aster.xcodeproj` → **Aster** スキームを開きます。シミュレーターで Run、Test は **Product → Test** です。
-- Windowsからは [Actions → iOS Build and Test](https://github.com/Ktravelhtml/Aster/actions/workflows/ios.yml) → **Run workflow** を使用します。[標準macOSランナー](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md)で署名なしのRelease実機向けビルドを作り、iOSシミュレーターでテストを実行します。Artifactsには署名なしのzipとテスト結果が入ります。macOS 26の待ち時間が長い場合は入力でmacOS 15（Xcode 26.3）も選べます。公開リポジトリの標準ホストランナーは無料です。[GitHubの利用条件](https://docs.github.com/en/actions/concepts/billing-and-usage)
+- Windowsからは [Actions → iOS Build and Test](https://github.com/Ktravelhtml/Aster/actions/workflows/ios.yml) → **Run workflow** を使用します。[標準macOSランナー](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md)で署名なしのRelease実機向けビルドを作り、iOSシミュレーターでテストを実行します。Artifactsには署名なしのzipとテスト結果が入ります。macOS 26の待ち時間が長い場合は入力でmacOS 15（Xcode 26.3）のApple SiliconまたはIntelランナーも選べます。公開リポジトリの標準ホストランナーは無料です。[GitHubの利用条件](https://docs.github.com/en/actions/concepts/billing-and-usage)
 - 実機では **Signing & Capabilities** の **Automatically manage signing** を有効にし、自分のDevelopment Teamを指定します。Bundle Identifierが利用できない場合はチーム内で一意の値に変更してください。
 - TestFlightではApple Developer Programのチーム、App Store Connectのアプリ登録、署名済みのアーカイブが必要です。実機向けに **Product → Archive** を実行し、Organizerの **Distribute App → App Store Connect** からアップロードします。Actionsの署名なしzipは直接インストールできません。証明書や秘密鍵はリポジトリの外で管理します。
 

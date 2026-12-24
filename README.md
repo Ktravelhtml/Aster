@@ -49,7 +49,7 @@ Asterは、6方向のアスタリスクからアプリやWebサービスを起�
 
 4. [Actions → Variables](https://github.com/Ktravelhtml/Aster/settings/variables/actions) に、Repository variable `ASTER_TESTFLIGHT_ENABLED` を値 `true` で登録します。初回は **TestFlight Internal** の **Run workflow** を実行し、App Store Connectの **Aster → TestFlight** で処理状況を確認します。
 
-GitHub ActionsではワークフローのRun番号とAttempt番号からビルド番号を設定します。Appleが受理したあとに新しい番号で再配布する場合は、新規に **Run workflow** を実行します。署名素材と署名済みアーカイブは一時的なmacOSランナー内で扱い、GitやGitHub Actionsの成果物には含めません。この設定は現在OS内蔵機能のみを使うAster向けです。暗号化機能を追加した際は `ITSAppUsesNonExemptEncryption` を見直します。[Appleの輸出コンプライアンス](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
+GitHub ActionsではワークフローのRun番号とAttempt番号からビルド番号を設定します。**Verify the signed archive without uploading to Apple** を選ぶと、アップロード用APIキーや配布フラグの設定前でも署名だけ検証できます。Appleが受理したあとに新しい番号で再配布する場合は、新規に **Run workflow** を実行します。署名素材と署名済みアーカイブは一時的なmacOSランナー内で扱い、GitやGitHub Actionsの成果物には含めません。この設定は現在OS内蔵機能のみを使うAster向けです。暗号化機能を追加した際は `ITSAppUsesNonExemptEncryption` を見直します。[Appleの輸出コンプライアンス](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance)
 
 ## 設計
 

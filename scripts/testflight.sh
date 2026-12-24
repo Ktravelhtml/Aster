@@ -3,19 +3,21 @@ set -euo pipefail
 umask 077
 
 readonly bundle_id=com.ktravelhtml.asterlauncher
-for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64 \
-    APPLE_DISTRIBUTION_P12_BASE64 APPLE_DISTRIBUTION_P12_PASSWORD APPLE_APPSTORE_PROFILE_BASE64 \
-    RUNNER_TEMP GITHUB_RUN_NUMBER GITHUB_RUN_ATTEMPT; do
+required=(APPLE_TEAM_ID APPLE_DISTRIBUTION_P12_BASE64 APPLE_DISTRIBUTION_P12_PASSWORD
+          APPLE_APPSTORE_PROFILE_BASE64 RUNNER_TEMP GITHUB_RUN_NUMBER GITHUB_RUN_ATTEMPT)
+if [[ "${ASTER_VALIDATE_SIGNING_ONLY:-false}" != true ]]; then
+    required+=(ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64)
+fi
+for name in "${required[@]}"; do
     if [[ -z "${!name:-}" ]]; then
         echo "::error::Missing TestFlight setting: $name"
         exit 1
     fi
 done
 
-if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ || ! "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ||
-      ! "$ASC_ISSUER_ID" =~ ^[a-fA-F0-9-]{36}$ || ! "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]{0,3}$ ||
+if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ || ! "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]{0,3}$ ||
       ! "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]?$ ]]; then
-    echo "::error::Check the Apple team ID, API key identifiers, and build number."
+    echo "::error::Check the Apple team ID and build number."
     exit 1
 fi
 readonly build_number="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
@@ -36,8 +38,14 @@ trap cleanup EXIT
 
 printf '%s' "$APPLE_DISTRIBUTION_P12_BASE64" | base64 -D > "$signing_dir/distribution.p12"
 printf '%s' "$APPLE_APPSTORE_PROFILE_BASE64" | base64 -D > "$signing_dir/app.mobileprovision"
-readonly key_path="$signing_dir/AuthKey_${ASC_KEY_ID}.p8"
-printf '%s' "$ASC_KEY_P8_BASE64" | base64 -D > "$key_path"
+if [[ "${ASTER_VALIDATE_SIGNING_ONLY:-false}" != true ]]; then
+    if [[ ! "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ || ! "$ASC_ISSUER_ID" =~ ^[a-fA-F0-9-]{36}$ ]]; then
+        echo "::error::Check the App Store Connect key ID and issuer ID."
+        exit 1
+    fi
+    readonly key_path="$signing_dir/AuthKey_${ASC_KEY_ID}.p8"
+    printf '%s' "$ASC_KEY_P8_BASE64" | base64 -D > "$key_path"
+fi
 unset APPLE_DISTRIBUTION_P12_BASE64 APPLE_APPSTORE_PROFILE_BASE64 ASC_KEY_P8_BASE64
 
 security cms -D -i "$signing_dir/app.mobileprovision" > "$signing_dir/profile.plist"
@@ -88,6 +96,9 @@ keychain_password="$(openssl rand -hex 24)"
 security create-keychain -p "$keychain_password" "$keychain"
 security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$keychain_password" "$keychain"
+curl --proto '=https' --fail --silent --show-error --max-time 20 \
+    'https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer' -o "$signing_dir/wwdr.cer"
+security import "$signing_dir/wwdr.cer" -k "$keychain" >/dev/null
 security import "$signing_dir/distribution.p12" -P "$APPLE_DISTRIBUTION_P12_PASSWORD" \
     -T /usr/bin/codesign -t cert -f pkcs12 -k "$keychain" >/dev/null
 unset APPLE_DISTRIBUTION_P12_PASSWORD
@@ -103,12 +114,37 @@ if [[ "$xcode_help" != *testFlightInternalTestingOnly* ]]; then
     exit 1
 fi
 
-xcodebuild -project Aster.xcodeproj -scheme Aster -configuration Release \
+# Keep Apple signing identities and export diagnostics out of public runner logs.
+run_xcode() {
+    local action="$1"
+    shift
+    if ! xcodebuild "$@" > "$signing_dir/xcode.log" 2>&1; then
+        if grep -qiE 'no signing certificate|no profiles|provisioning profile|code signing is required|code object is not signed' "$signing_dir/xcode.log"; then
+            echo "::error::$action failed signing validation. Check the certificate, matching private key, and Aster profile."
+        elif grep -qiE 'authentication|unauthorized|not authenticated' "$signing_dir/xcode.log"; then
+            echo "::error::$action failed authentication. Check the App Store Connect API credentials."
+        elif grep -qiE 'no suitable application records|app record|bundle identifier.*registered' "$signing_dir/xcode.log"; then
+            echo "::error::$action could not locate Aster in App Store Connect. Check the app record and bundle ID."
+        else
+            echo "::error::$action failed. Review Apple's build status and verify the Xcode signing configuration."
+        fi
+        return 1
+    fi
+}
+
+run_xcode "Archive" -project Aster.xcodeproj -scheme Aster -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$signing_dir/Aster.xcarchive" \
     DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Distribution' \
     PROVISIONING_PROFILE_SPECIFIER="$profile_uuid" CURRENT_PROJECT_VERSION="$build_number" archive
 
-xcodebuild -exportArchive -archivePath "$signing_dir/Aster.xcarchive" \
+app="$signing_dir/Aster.xcarchive/Products/Applications/Aster.app"
+codesign --verify --strict "$app"
+if [[ "${ASTER_VALIDATE_SIGNING_ONLY:-false}" == true ]]; then
+    echo "Verified the signed Aster archive. No upload was performed."
+    exit 0
+fi
+
+run_xcode "Internal TestFlight upload" -exportArchive -archivePath "$signing_dir/Aster.xcarchive" \
     -exportOptionsPlist "$signing_dir/export.plist" -exportPath "$signing_dir/export" \
     -allowProvisioningUpdates -authenticationKeyPath "$key_path" \
     -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"

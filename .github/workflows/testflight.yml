@@ -2,6 +2,16 @@ name: TestFlight Internal
 
 on:
   workflow_dispatch:
+    inputs:
+      validate_signing_only:
+        description: Verify the signed archive without uploading to Apple
+        type: boolean
+        default: false
+      runner:
+        description: macOS image
+        type: choice
+        default: macos-26
+        options: [macos-26, macos-15-intel]
   workflow_run:
     workflows: [iOS Build and Test]
     types: [completed]
@@ -12,7 +22,7 @@ permissions:
 
 jobs:
   setup-required:
-    if: github.event_name == 'workflow_dispatch' && (github.ref != 'refs/heads/main' || vars.ASTER_TESTFLIGHT_ENABLED != 'true')
+    if: github.event_name == 'workflow_dispatch' && (github.ref != 'refs/heads/main' || (vars.ASTER_TESTFLIGHT_ENABLED != 'true' && !inputs.validate_signing_only))
     runs-on: ubuntu-latest
     steps:
       - name: Report the setup required
@@ -22,16 +32,16 @@ jobs:
 
   distribute:
     if: >-
-      vars.ASTER_TESTFLIGHT_ENABLED == 'true' &&
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+       (inputs.validate_signing_only || vars.ASTER_TESTFLIGHT_ENABLED == 'true')) ||
+      (github.event_name == 'workflow_run' && vars.ASTER_TESTFLIGHT_ENABLED == 'true' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'workflow_dispatch' &&
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.head_sha == github.sha &&
-       github.event.workflow_run.head_repository.full_name == github.repository))
+       github.event.workflow_run.head_repository.full_name == github.repository)
     environment: testflight
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 25
     concurrency:
       group: testflight-internal
@@ -42,9 +52,13 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      - name: Sign and upload to internal TestFlight
+      - name: Select Xcode 26 on macOS 15
+        if: inputs.runner == 'macos-15-intel'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Sign the archive and run the requested release action
         shell: bash
         env:
+          ASTER_VALIDATE_SIGNING_ONLY: ${{ inputs.validate_signing_only || 'false' }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}

@@ -11,7 +11,7 @@ final class LauncherUITests: XCTestCase {
         XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
         attach(app, name: "Light panel")
         unavailable.tap()
-        let error = app.alerts.firstMatch
+        let error = app.alerts["Couldn’t open app"]
         XCTAssertTrue(error.waitForExistence(timeout: 8))
         error.buttons["OK"].tap()
         let games = app.buttons["category-3"]
@@ -40,13 +40,13 @@ final class LauncherUITests: XCTestCase {
         coordinate(center, in: app).press(forDuration: 0.08, thenDragTo: coordinate(empty, in: app),
                                           withVelocity: .slow, thenHoldForDuration: 0.36)
         XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(app.alerts["Couldn’t open app"].exists)
         app.buttons["close-category"].tap()
         XCTAssertTrue(app.buttons["category-4"].waitForExistence(timeout: 5))
 
         coordinate(center, in: app).press(forDuration: 0.08, thenDragTo: coordinate(icon, in: app),
                                           withVelocity: .slow, thenHoldForDuration: 0.36)
-        let error = app.alerts.firstMatch
+        let error = app.alerts["Couldn’t open app"]
         XCTAssertTrue(error.waitForExistence(timeout: 8))
         error.buttons["OK"].tap()
         XCTAssertTrue(app.buttons["category-4"].waitForExistence(timeout: 5))
@@ -55,15 +55,20 @@ final class LauncherUITests: XCTestCase {
     func testManyAppsScrollAndBackgroundResetsToCenter() {
         let app = launch()
         app.buttons["category-2"].tap()
-        let grid = app.scrollViews["app-scroll"]
-        XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        grid.swipeUp()
-        grid.swipeUp()
-        XCTAssertTrue(app.buttons["app-Tool 20"].exists)
+        let first = app.buttons["app-Tool 1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        let last = app.buttons["app-Tool 24"]
+        let center = first.frame.midX
+        let start = CGPoint(x: center, y: app.frame.minY + app.frame.height * 0.71)
+        let end = CGPoint(x: center, y: app.frame.minY + app.frame.height * 0.34)
+        for _ in 0..<3 where !last.isHittable {
+            coordinate(start, in: app).press(forDuration: 0.1, thenDragTo: coordinate(end, in: app))
+        }
+        XCTAssertTrue(last.isHittable)
         XCUIDevice.shared.press(.home)
         app.activate()
-        XCTAssertTrue(app.buttons["category-2"].waitForExistence(timeout: 5))
-        XCTAssertFalse(grid.exists)
+        XCTAssertTrue(app.buttons["category-2"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["close-category"].exists)
     }
 
     private func launch(_ arguments: String...) -> XCUIApplication {

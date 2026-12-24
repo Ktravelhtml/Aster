@@ -177,6 +177,12 @@ struct HomeView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
+            controllerMark
+                .position(x: center.x + controllerOffset.width, y: center.y + controllerOffset.height)
+                .opacity(panelVisible ? 0 : 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
             if panelVisible, let category = expandedCategory {
                 CategoryPanelView(category: category, layout: layout, highlightedApp: gesture.highlightedApp,
                                   photos: photos, onFrame: { id, frame in
@@ -196,6 +202,7 @@ struct HomeView: View {
                 .transition(.opacity)
                 .allowsHitTesting(!gesture.tracksApps)
                 .accessibilityHidden(gesture.tracksApps)
+                .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isModal)
             }
 
@@ -241,7 +248,6 @@ struct HomeView: View {
                     glassMaterial(shape: RoundedRectangle(cornerRadius: DesignTokens.controller / 2),
                                   size: CGSize(width: DesignTokens.controller, height: DesignTokens.controller),
                                   tint: nil, interactive: true)
-                        .overlay { controllerMark }
                         .position(center)
                         .opacity(panelVisible ? 0 : 1)
                     if panelVisible {
@@ -252,9 +258,6 @@ struct HomeView: View {
                 } else {
                     glassMaterial(shape: shape, size: size, tint: tint, interactive: !panelVisible)
                         .glassEffectID("controller", in: glass)
-                        .overlay(alignment: .center) {
-                            controllerMark.opacity(panelVisible ? 0 : 1)
-                        }
                         .position(location)
                 }
             }
@@ -275,9 +278,8 @@ struct HomeView: View {
     }
 
     private var controllerMark: some View {
-        Image(systemName: "circle.dotted")
-            .font(.system(size: 22, weight: .semibold))
-            .foregroundStyle(.primary.opacity(0.72))
+        Circle().strokeBorder(.primary.opacity(0.8), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [1, 4]))
+            .frame(width: 20, height: 20)
     }
 
     private func drag(center: CGPoint, layout: PanelLayout) -> some Gesture {

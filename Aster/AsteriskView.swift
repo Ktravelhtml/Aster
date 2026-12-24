@@ -63,11 +63,17 @@ private struct ArmFill: Shape {
     let index: Int
 
     func path(in rect: CGRect) -> Path {
-        let geometry = AsteriskGeometry(rect: rect)
-        let arm = geometry.points(for: index)
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let angle = RadialDirection.angle(for: index)
+        let radius = hypot(rect.width, rect.height)
+        func boundary(at offset: CGFloat) -> CGPoint {
+            CGPoint(x: center.x + cos(angle + offset) * radius,
+                    y: center.y + sin(angle + offset) * radius)
+        }
         return Path { path in
-            path.move(to: geometry.center)
-            path.addLines([arm.near, arm.leading, arm.trailing, arm.far, geometry.center])
+            path.move(to: center)
+            path.addLine(to: boundary(at: -RadialDirection.step / 2))
+            path.addLine(to: boundary(at: RadialDirection.step / 2))
             path.closeSubpath()
         }
     }

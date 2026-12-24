@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ github.ref }}-${{ inputs.runner }}
   cancel-in-progress: true
 
 jobs:
@@ -37,6 +37,13 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO build
           du -sh build/device/Build/Products/Release-iphoneos/Aster.app
           ditto -c -k --keepParent build/device/Build/Products/Release-iphoneos/Aster.app build/Aster-unsigned.zip
+      - name: Upload unsigned device build
+        uses: actions/upload-artifact@v7
+        with:
+          name: aster-device-unsigned
+          path: build/Aster-unsigned.zip
+          if-no-files-found: error
+          retention-days: 7
       - name: Select an installed iOS simulator
         id: simulator
         run: |
@@ -46,27 +53,48 @@ jobs:
           devices = json.load(sys.stdin)["devices"]
           runtimes = sorted((r for r in devices if ".iOS-" in r), key=lambda r: tuple(map(int, r.split(".iOS-")[1].split("-"))), reverse=True)
           for runtime in runtimes:
-              for device in devices[runtime]:
+              candidates = sorted(devices[runtime], key=lambda d: (d["name"] != "iPhone 16", d["name"]))
+              for device in candidates:
                   if device["name"].startswith("iPhone"):
                       print("udid=" + device["udid"])
                       print(device["name"] + " " + runtime, file=sys.stderr)
                       sys.exit(0)
           sys.exit("No available iPhone simulator")
           ' >> "$GITHUB_OUTPUT"
-      - name: Test in iOS Simulator
+      - name: Boot iOS simulator
+        timeout-minutes: 5
+        run: xcrun simctl bootstatus '${{ steps.simulator.outputs.udid }}' -b
+      - name: Build test bundles
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           xcodebuild -project Aster.xcodeproj -scheme Aster -configuration Debug \
             -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}' \
-            -derivedDataPath build/simulator -resultBundlePath build/AsterTests.xcresult \
-            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
-      - name: Upload build and test results
+            -derivedDataPath build/simulator -parallel-testing-enabled NO build-for-testing
+      - name: Run unit tests
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          xcodebuild -project Aster.xcodeproj -scheme Aster -configuration Debug \
+            -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}' \
+            -derivedDataPath build/simulator -resultBundlePath build/AsterUnitTests.xcresult \
+            -parallel-testing-enabled NO -only-testing:AsterTests test-without-building
+      - name: Run interaction tests
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          xcodebuild -project Aster.xcodeproj -scheme Aster -configuration Debug \
+            -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}' \
+            -derivedDataPath build/simulator -resultBundlePath build/AsterInteractionTests.xcresult \
+            -parallel-testing-enabled NO -only-testing:AsterUITests \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 90 test-without-building
+      - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: aster-ios
+          name: aster-test-results
           path: |
-            build/Aster-unsigned.zip
-            build/AsterTests.xcresult
+            build/AsterUnitTests.xcresult
+            build/AsterInteractionTests.xcresult
           if-no-files-found: ignore
           retention-days: 7

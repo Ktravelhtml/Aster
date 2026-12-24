@@ -242,7 +242,10 @@ struct AppEditorView: View {
             }
             Section {
                 TextField("App name", text: $draft.name)
-                TextField("URL or URL scheme", text: $draft.launchURL)
+                TextField("URL or URL scheme", text: Binding(get: { draft.launchURL }, set: { url in
+                    if url != draft.launchURL { draft.browserFallbackURL = nil }
+                    draft.launchURL = url
+                }))
                     .keyboardType(.URL)
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)

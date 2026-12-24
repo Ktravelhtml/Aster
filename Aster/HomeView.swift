@@ -391,7 +391,7 @@ struct HomeView: View {
             controllerOffset = .zero
         }
         Task { @MainActor in
-            let opened = await AppLauncher.launch(app.launchURL)
+            let opened = await AppLauncher.launch(app.launchURL, fallback: app.browserFallbackURL)
             guard launchID == id else { return }
             reset()
             if !opened, scenePhase == .active { launchFailure = app.name }

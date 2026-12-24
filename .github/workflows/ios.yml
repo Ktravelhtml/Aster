@@ -1,6 +1,14 @@
 name: iOS Build and Test
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS image
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
 
 permissions:
   contents: read
@@ -11,10 +19,15 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Select Xcode 26 on macOS 15
+        if: inputs.runner == 'macos-15'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Build unsigned device app
         run: |
           set -euo pipefail

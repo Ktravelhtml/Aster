@@ -17,7 +17,7 @@ Asterは、6方向のアスタリスクからアプリやWebサービスを起�
 ## XcodeとGitHub Actions
 
 - macOSでXcode 26以降を使い、`Aster.xcodeproj` → **Aster** スキームを開きます。シミュレーターで Run、Test は **Product → Test** です。
-- Windowsからは [Actions → iOS Build and Test](https://github.com/Ktravelhtml/Aster/actions/workflows/ios.yml) → **Run workflow** を使用します。[標準macOSランナー](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md)で署名なしのRelease実機向けビルドを作り、iOSシミュレーターでテストを実行します。Artifactsには署名なしのzipとテスト結果が入ります。公開リポジトリの標準ホストランナーは無料です。[GitHubの利用条件](https://docs.github.com/en/actions/concepts/billing-and-usage)
+- Windowsからは [Actions → iOS Build and Test](https://github.com/Ktravelhtml/Aster/actions/workflows/ios.yml) → **Run workflow** を使用します。[標準macOSランナー](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md)で署名なしのRelease実機向けビルドを作り、iOSシミュレーターでテストを実行します。Artifactsには署名なしのzipとテスト結果が入ります。macOS 26の待ち時間が長い場合は入力でmacOS 15（Xcode 26.3）も選べます。公開リポジトリの標準ホストランナーは無料です。[GitHubの利用条件](https://docs.github.com/en/actions/concepts/billing-and-usage)
 - 実機では **Signing & Capabilities** の **Automatically manage signing** を有効にし、自分のDevelopment Teamを指定します。Bundle Identifierが利用できない場合はチーム内で一意の値に変更してください。
 - TestFlightではApple Developer Programのチーム、App Store Connectのアプリ登録、署名済みのアーカイブが必要です。実機向けに **Product → Archive** を実行し、Organizerの **Distribute App → App Store Connect** からアップロードします。Actionsの署名なしzipは直接インストールできません。証明書や秘密鍵はリポジトリの外で管理します。
 
@@ -27,7 +27,7 @@ Asterは、6方向のアスタリスクからアプリやWebサービスを起�
 - 方向には30 ptの選択開始距離、21 ptの解除距離と8°の角度ヒステリシスを設定しています。ドラッグのヒット領域を同じ位置に保ちながら、方向判定からパネル内のアイコン判定に切り替えます。高速起動時は、共通座標空間に投影したアイコン領域と可視ビューポートの両方でリリース位置を検証します。
 - VoiceOverでは6つのアームをボタンとして操作できます。設定とアプリ名はDynamic Typeに追従します。「視差効果を減らす」では変形をフェードに置き換え、「透明度を下げる」では不透明なシステム色の面に切り替えます。
 - 設定はバージョン付きCodableスナップショットとしてUserDefaultsに保存します。写真は選択時に最大192 pxのJPEGに縮小してアプリ専用ディレクトリに保存し、操作前にメモリへ読み込みます。ドラッグ中は追加の画像ファイル読み込みを始めません。
-- プリセットは公式のHTTPSリンクを採用しています。最初にUniversal Linkとして開けるか試し、失敗した場合はiOSの通常のURL起動へ渡します。ブラウザが選ばれる場合があり、Safariの強制指定、インストール済みアプリの一覧取得、Bundle IDによる任意アプリの起動は提供できません。LINEの初期URLは[公開されているLINEのリンク](https://developers.line.biz/en/docs/line-login/using-line-url-scheme/)です。個別のURL Schemeは公開されているものを手動で登録できます。
+- プリセットは公式のHTTPSリンクを採用しています。最初にUniversal Linkとして開けるか試し、失敗した場合はiOSの通常のURL起動へ渡します。ChatGPT、Claude、Geminiは公開のアプリ関連付けに記載されているパスを試し、ブラウザでは公式のWebページにフォールバックします。ブラウザが選ばれる場合があり、Safariの強制指定、インストール済みアプリの一覧取得、Bundle IDによる任意アプリの起動は提供できません。LINEの初期URLは[公開されているLINEのリンク](https://developers.line.biz/en/docs/line-login/using-line-url-scheme/)です。個別のURL Schemeは公開されているものを手動で登録できます。
 
 ## 検証
 

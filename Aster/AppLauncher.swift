@@ -17,10 +17,11 @@ struct AppLauncher {
     typealias Open = @MainActor (URL, Bool) async -> Bool
 
     @MainActor
-    static func launch(_ input: String, open: Open = systemOpen) async -> Bool {
+    static func launch(_ input: String, fallback: String? = nil, open: Open = systemOpen) async -> Bool {
         guard let url = LaunchAddress.parse(input) else { return false }
         if url.scheme?.lowercased() == "https", await open(url, true) { return true }
-        return await open(url, false)
+        let browserURL = fallback.flatMap(LaunchAddress.parse) ?? url
+        return await open(browserURL, false)
     }
 
     @MainActor

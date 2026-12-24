@@ -95,12 +95,15 @@ final class AsterTests: XCTestCase {
     @MainActor
     func testLaunchFallbackAndFailure() async {
         var options: [Bool] = []
-        let web = await AppLauncher.launch("https://example.com") { _, universal in
+        var urls: [String] = []
+        let web = await AppLauncher.launch("https://example.com/open-app", fallback: "https://example.com") { url, universal in
+            urls.append(url.absoluteString)
             options.append(universal)
             return !universal
         }
         XCTAssertTrue(web)
         XCTAssertEqual(options, [true, false])
+        XCTAssertEqual(urls, ["https://example.com/open-app", "https://example.com"])
         options.removeAll()
         let unsupported = await AppLauncher.launch("aster-test-unsupported://open") { _, universal in
             options.append(universal)

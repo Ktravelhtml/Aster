@@ -18,6 +18,7 @@ struct LauncherApp: Codable, Identifiable, Equatable {
     var id = UUID()
     var name: String
     var launchURL: String
+    var browserFallbackURL: String?
     var iconType: IconType = .symbol
     var iconReference: String
     var sortOrder = 0
@@ -71,13 +72,24 @@ struct AppPreset: Identifiable {
     var id: String { url }
 
     func makeApp(at index: Int) -> LauncherApp {
-        LauncherApp(name: name, launchURL: url, iconReference: symbol, sortOrder: index)
+        LauncherApp(name: name, launchURL: url, browserFallbackURL: browserFallbackURL,
+                    iconReference: symbol, sortOrder: index)
+    }
+
+    let browserFallbackURL: String?
+
+    init(name: String, url: String, symbol: String, category: Int, browserFallbackURL: String? = nil) {
+        self.name = name
+        self.url = url
+        self.symbol = symbol
+        self.category = category
+        self.browserFallbackURL = browserFallbackURL
     }
 
     static let all = [
-        Self(name: "ChatGPT", url: "https://chatgpt.com", symbol: "sparkles", category: 0),
-        Self(name: "Claude", url: "https://claude.ai", symbol: "sun.max", category: 0),
-        Self(name: "Gemini", url: "https://gemini.google.com/app", symbol: "diamond", category: 0),
+        Self(name: "ChatGPT", url: "https://chatgpt.com/open-app", symbol: "sparkles", category: 0, browserFallbackURL: "https://chatgpt.com"),
+        Self(name: "Claude", url: "https://claude.ai/new", symbol: "sun.max", category: 0, browserFallbackURL: "https://claude.ai"),
+        Self(name: "Gemini", url: "https://gemini.google.com/chat", symbol: "diamond", category: 0, browserFallbackURL: "https://gemini.google.com/app"),
         Self(name: "LINE", url: "https://line.me/R/", symbol: "message.fill", category: 1),
         Self(name: "Discord", url: "https://discord.com/app", symbol: "headphones", category: 1),
         Self(name: "Instagram", url: "https://www.instagram.com", symbol: "camera", category: 1),

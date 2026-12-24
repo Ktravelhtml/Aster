@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+readonly bundle_id=com.ktravelhtml.asterlauncher
+for name in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64 \
+    APPLE_DISTRIBUTION_P12_BASE64 APPLE_DISTRIBUTION_P12_PASSWORD APPLE_APPSTORE_PROFILE_BASE64 \
+    RUNNER_TEMP GITHUB_RUN_NUMBER GITHUB_RUN_ATTEMPT; do
+    if [[ -z "${!name:-}" ]]; then
+        echo "::error::Missing TestFlight setting: $name"
+        exit 1
+    fi
+done
+
+if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ || ! "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ||
+      ! "$ASC_ISSUER_ID" =~ ^[a-fA-F0-9-]{36}$ || ! "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]{0,3}$ ||
+      ! "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]?$ ]]; then
+    echo "::error::Check the Apple team ID, API key identifiers, and build number."
+    exit 1
+fi
+readonly build_number="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+
+signing_dir="$(mktemp -d "$RUNNER_TEMP/aster-testflight.XXXXXX")"
+readonly signing_dir
+readonly keychain="$signing_dir/signing.keychain-db"
+readonly profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+installed_profile=""
+cleanup() {
+    if [[ -n "$installed_profile" ]]; then
+        rm -f -- "$installed_profile"
+    fi
+    security delete-keychain "$keychain" >/dev/null 2>&1 || true
+    rm -rf -- "$signing_dir"
+}
+trap cleanup EXIT
+
+printf '%s' "$APPLE_DISTRIBUTION_P12_BASE64" | base64 -D > "$signing_dir/distribution.p12"
+printf '%s' "$APPLE_APPSTORE_PROFILE_BASE64" | base64 -D > "$signing_dir/app.mobileprovision"
+readonly key_path="$signing_dir/AuthKey_${ASC_KEY_ID}.p8"
+printf '%s' "$ASC_KEY_P8_BASE64" | base64 -D > "$key_path"
+unset APPLE_DISTRIBUTION_P12_BASE64 APPLE_APPSTORE_PROFILE_BASE64 ASC_KEY_P8_BASE64
+
+security cms -D -i "$signing_dir/app.mobileprovision" > "$signing_dir/profile.plist"
+python3 - "$signing_dir" "$APPLE_TEAM_ID" "$bundle_id" <<'PY'
+import datetime
+import pathlib
+import plistlib
+import sys
+import uuid
+
+directory = pathlib.Path(sys.argv[1])
+team, bundle = sys.argv[2:]
+with (directory / "profile.plist").open("rb") as file:
+    profile = plistlib.load(file)
+
+entitlements = profile.get("Entitlements", {})
+app_id = entitlements.get("application-identifier", "")
+if team not in profile.get("TeamIdentifier", []) or app_id.partition(".")[2] != bundle:
+    sys.exit("The provisioning profile is for a different Apple team or bundle ID.")
+if profile.get("ProvisionedDevices") or profile.get("ProvisionsAllDevices") or entitlements.get("get-task-allow"):
+    sys.exit("Use an App Store Connect distribution profile.")
+if profile["ExpirationDate"] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
+    sys.exit("The App Store Connect profile has expired.")
+
+profile_uuid = str(uuid.UUID(profile["UUID"])).upper()
+(directory / "profile-uuid").write_text(profile_uuid)
+(directory / "export.plist").write_bytes(plistlib.dumps({
+    "destination": "upload",
+    "method": "app-store-connect",
+    "manageAppVersionAndBuildNumber": False,
+    "provisioningProfiles": {bundle: profile_uuid},
+    "signingStyle": "manual",
+    "signingCertificate": "Apple Distribution",
+    "teamID": team,
+    "testFlightInternalTestingOnly": True,
+}))
+PY
+
+profile_uuid="$(cat "$signing_dir/profile-uuid")"
+mkdir -p "$profile_dir"
+profile_path="$profile_dir/$profile_uuid.mobileprovision"
+if [[ ! -e "$profile_path" ]]; then
+    cp "$signing_dir/app.mobileprovision" "$profile_path"
+    installed_profile="$profile_path"
+fi
+
+keychain_password="$(openssl rand -hex 24)"
+security create-keychain -p "$keychain_password" "$keychain"
+security set-keychain-settings -lut 3600 "$keychain"
+security unlock-keychain -p "$keychain_password" "$keychain"
+security import "$signing_dir/distribution.p12" -P "$APPLE_DISTRIBUTION_P12_PASSWORD" \
+    -T /usr/bin/codesign -t cert -f pkcs12 -k "$keychain" >/dev/null
+unset APPLE_DISTRIBUTION_P12_PASSWORD
+rm -f -- "$signing_dir/distribution.p12"
+security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+security list-keychains -d user -s "$keychain"
+unset keychain_password
+
+# Fail closed if the installed Xcode cannot mark an upload as internal-only.
+xcode_help="$(xcodebuild -help 2>&1 || true)"
+if [[ "$xcode_help" != *testFlightInternalTestingOnly* ]]; then
+    echo "::error::This Xcode does not advertise TestFlight Internal Only exports."
+    exit 1
+fi
+
+xcodebuild -project Aster.xcodeproj -scheme Aster -configuration Release \
+    -destination 'generic/platform=iOS' -archivePath "$signing_dir/Aster.xcarchive" \
+    DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Distribution' \
+    PROVISIONING_PROFILE_SPECIFIER="$profile_uuid" CURRENT_PROJECT_VERSION="$build_number" archive
+
+xcodebuild -exportArchive -archivePath "$signing_dir/Aster.xcarchive" \
+    -exportOptionsPlist "$signing_dir/export.plist" -exportPath "$signing_dir/export" \
+    -allowProvisioningUpdates -authenticationKeyPath "$key_path" \
+    -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+echo "Uploaded Aster build $build_number to App Store Connect for internal TestFlight processing."

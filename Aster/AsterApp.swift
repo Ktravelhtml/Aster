@@ -2,7 +2,33 @@ import SwiftUI
 
 @main
 struct AsterApp: App {
-    @State private var store = LocalStorage()
+    @State private var store: LocalStorage
+
+    init() {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--aster-ui-test"), let defaults = UserDefaults(suiteName: "AsterUITests") {
+            let fixture = LocalStorage(defaults: defaults)
+            fixture.update { data in
+                data = .defaults()
+                data.preferences.appearance = arguments.contains("--aster-ui-dark") ? .dark : .light
+                data.preferences.quickLaunchEnabled = arguments.contains("--aster-ui-quick")
+                let unavailable = LauncherApp(name: "Unsupported", launchURL: "aster-uitest-unhandled://open",
+                                              iconReference: "app")
+                data.categories[0].apps = [unavailable]
+                var mediaApp = unavailable
+                mediaApp.id = UUID()
+                data.categories[4].apps = [mediaApp]
+                data.categories[2].apps = (1...24).map {
+                    LauncherApp(name: "Tool \($0)", launchURL: "aster-uitest-unhandled://open", iconReference: "wrench")
+                }
+            }
+            _store = State(initialValue: fixture)
+            return
+        }
+        #endif
+        _store = State(initialValue: LocalStorage())
+    }
 
     var body: some Scene {
         WindowGroup {

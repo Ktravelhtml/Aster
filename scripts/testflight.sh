@@ -144,9 +144,50 @@ run_xcode() {
             echo "::error::$action failed authentication. Check the App Store Connect API credentials."
         elif grep -qiE 'no suitable application records|app record|bundle identifier.*registered' "$signing_dir/xcode.log"; then
             echo "::error::$action could not locate Aster in App Store Connect. Check the app record and bundle ID."
+        elif grep -qiE 'agreement|contract|paid applications|program license' "$signing_dir/xcode.log"; then
+            echo "::error::$action was blocked by a pending Apple Developer or App Store Connect agreement."
+        elif grep -qiE 'icon|appicon|CFBundleIcon' "$signing_dir/xcode.log"; then
+            echo "::error::$action rejected the app icon asset."
+        elif grep -qiE 'ITMS-|CFBundleVersion|bundle version|redundant|already exists|duplicate' "$signing_dir/xcode.log"; then
+            echo "::error::$action was rejected by App Store Connect validation."
         else
             echo "::error::$action failed. Review Apple's build status and verify the Xcode signing configuration."
         fi
+        python3 - "$signing_dir/xcode.log" "$APPLE_TEAM_ID" "${ASC_KEY_ID:-}" "${ASC_ISSUER_ID:-}" "$profile_uuid" "$profile_name" "$identity" "$signing_dir" "$HOME" <<'PY'
+import pathlib
+import re
+import sys
+
+log_path = pathlib.Path(sys.argv[1])
+exact_secrets = [s for s in sys.argv[2:] if s]
+text = log_path.read_text(errors="replace")
+patterns = [
+    r"(?i)(?:error|validation failed|itms-\d+|nslocalizeddescription|localizedrecoverysuggestion|missing|invalid|forbidden|unauthorized|failed|rejected|denied|cannot|could not|unable to|does not|doesn't|unsupported|expired|duplicate|already exists|agreement|contract|license|icon)",
+]
+combined = re.compile("|".join(patterns))
+selected = []
+seen = set()
+for raw in text.splitlines():
+    line = raw.strip()
+    if not line or not combined.search(line):
+        continue
+    for s in exact_secrets:
+        line = line.replace(s, "[REDACTED]")
+    line = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "[UUID]", line)
+    line = re.sub(r"\b[0-9a-fA-F]{40}\b", "[SHA1]", line)
+    line = re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "[EMAIL]", line)
+    line = re.sub(r'(Apple (?:Distribution|Development):\s*)[^"\',)]+', r'\1[REDACTED]', line)
+    if line not in seen:
+        seen.add(line)
+        selected.append(line[:240])
+    if len(selected) >= 25:
+        break
+
+if selected:
+    print("Redacted diagnostics:")
+    for item in selected:
+        print("  " + item)
+PY
         return 1
     fi
 }

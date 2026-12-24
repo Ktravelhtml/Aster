@@ -41,9 +41,11 @@ profile_uuid=""
 profile_name=""
 identity=""
 cleanup() {
-    for item in "${installed_profiles[@]}"; do
-        rm -f -- "$item"
-    done
+    if ((${#installed_profiles[@]} > 0)); then
+        for item in "${installed_profiles[@]}"; do
+            rm -f -- "$item"
+        done
+    fi
     security delete-keychain "$keychain" >/dev/null 2>&1 || true
     rm -rf -- "$signing_dir"
 }

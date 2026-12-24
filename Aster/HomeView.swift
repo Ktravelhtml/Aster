@@ -122,6 +122,7 @@ struct HomeView: View {
                     .frame(width: 46, height: 46)
             }
             .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
             .disabled(gesture.phase != .idle || panelIndex != nil)
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("settings")
@@ -221,7 +222,7 @@ struct HomeView: View {
 
     private func glassSurface(center: CGPoint, layout: PanelLayout, diameter: CGFloat) -> some View {
         let tint = selected.map { Color(asterHex: categories[$0].colorHex) }
-        let style = Glass.regular.tint(tint?.opacity(panelVisible ? 0.24 : 0.35))
+        let style = Glass.regular.tint(tint?.opacity(panelVisible ? 0.19 : 0.26))
         let morph = panelVisible && !reduceMotion
         let size = panelVisible ? CGSize(width: layout.width, height: layout.height) :
             CGSize(width: DesignTokens.controller, height: DesignTokens.controller)
@@ -273,7 +274,7 @@ struct HomeView: View {
         } else {
             Color.clear
                 .frame(width: size.width, height: size.height)
-                .glassEffect(.regular.tint(tint?.opacity(interactive ? 0.35 : 0.24)).interactive(interactive), in: shape)
+                .glassEffect(.regular.tint(tint?.opacity(interactive ? 0.50 : 0.19)).interactive(interactive), in: shape)
         }
     }
 

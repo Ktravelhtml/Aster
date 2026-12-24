@@ -3,10 +3,21 @@ set -euo pipefail
 umask 077
 
 readonly bundle_id=com.ktravelhtml.asterlauncher
-required=(APPLE_TEAM_ID APPLE_DISTRIBUTION_P12_BASE64 APPLE_DISTRIBUTION_P12_PASSWORD
-          APPLE_APPSTORE_PROFILE_BASE64 RUNNER_TEMP GITHUB_RUN_NUMBER GITHUB_RUN_ATTEMPT)
-if [[ "${ASTER_VALIDATE_SIGNING_ONLY:-false}" != true ]]; then
-    required+=(ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64)
+readonly signing_mode="${ASTER_SIGNING_MODE:-automatic}"
+if [[ "$signing_mode" != automatic && "$signing_mode" != manual ]]; then
+    echo "::error::Invalid signing mode: $signing_mode"
+    exit 1
+fi
+if [[ "${ASTER_VALIDATE_SIGNING_ONLY:-false}" == true ]]; then
+    required=(APPLE_TEAM_ID APPLE_DISTRIBUTION_P12_BASE64 APPLE_DISTRIBUTION_P12_PASSWORD
+              APPLE_APPSTORE_PROFILE_BASE64 RUNNER_TEMP GITHUB_RUN_NUMBER GITHUB_RUN_ATTEMPT)
+elif [[ "$signing_mode" == automatic ]]; then
+    required=(APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64
+              RUNNER_TEMP GITHUB_RUN_NUMBER GITHUB_RUN_ATTEMPT)
+else
+    required=(APPLE_TEAM_ID APPLE_DISTRIBUTION_P12_BASE64 APPLE_DISTRIBUTION_P12_PASSWORD
+              APPLE_APPSTORE_PROFILE_BASE64 ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64
+              RUNNER_TEMP GITHUB_RUN_NUMBER GITHUB_RUN_ATTEMPT)
 fi
 for name in "${required[@]}"; do
     if [[ -z "${!name:-}" ]]; then
@@ -26,6 +37,9 @@ signing_dir="$(mktemp -d "$RUNNER_TEMP/aster-testflight.XXXXXX")"
 readonly signing_dir
 readonly keychain="$signing_dir/signing.keychain-db"
 installed_profiles=()
+profile_uuid=""
+profile_name=""
+identity=""
 cleanup() {
     for item in "${installed_profiles[@]}"; do
         rm -f -- "$item"
@@ -35,8 +49,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-printf '%s' "$APPLE_DISTRIBUTION_P12_BASE64" | base64 -D > "$signing_dir/distribution.p12"
-printf '%s' "$APPLE_APPSTORE_PROFILE_BASE64" | base64 -D > "$signing_dir/app.mobileprovision"
 if [[ "${ASTER_VALIDATE_SIGNING_ONLY:-false}" != true ]]; then
     if [[ ! "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ || ! "$ASC_ISSUER_ID" =~ ^[a-fA-F0-9-]{36}$ ]]; then
         echo "::error::Check the App Store Connect key ID and issuer ID."
@@ -45,10 +57,33 @@ if [[ "${ASTER_VALIDATE_SIGNING_ONLY:-false}" != true ]]; then
     readonly key_path="$signing_dir/AuthKey_${ASC_KEY_ID}.p8"
     printf '%s' "$ASC_KEY_P8_BASE64" | base64 -D > "$key_path"
 fi
-unset APPLE_DISTRIBUTION_P12_BASE64 APPLE_APPSTORE_PROFILE_BASE64 ASC_KEY_P8_BASE64
 
-security cms -D -i "$signing_dir/app.mobileprovision" > "$signing_dir/profile.plist"
-python3 - "$signing_dir" "$APPLE_TEAM_ID" "$bundle_id" <<'PY'
+if [[ "$signing_mode" == automatic && "${ASTER_VALIDATE_SIGNING_ONLY:-false}" != true ]]; then
+    unset APPLE_DISTRIBUTION_P12_BASE64 APPLE_DISTRIBUTION_P12_PASSWORD APPLE_APPSTORE_PROFILE_BASE64 ASC_KEY_P8_BASE64
+    python3 - "$signing_dir" "$APPLE_TEAM_ID" <<'PY'
+import pathlib
+import plistlib
+import sys
+
+directory = pathlib.Path(sys.argv[1])
+team = sys.argv[2]
+(directory / "export.plist").write_bytes(plistlib.dumps({
+    "destination": "upload",
+    "method": "app-store-connect",
+    "manageAppVersionAndBuildNumber": False,
+    "signingStyle": "automatic",
+    "teamID": team,
+    "uploadSymbols": True,
+    "testFlightInternalTestingOnly": True,
+}))
+PY
+else
+    printf '%s' "$APPLE_DISTRIBUTION_P12_BASE64" | base64 -D > "$signing_dir/distribution.p12"
+    printf '%s' "$APPLE_APPSTORE_PROFILE_BASE64" | base64 -D > "$signing_dir/app.mobileprovision"
+    unset APPLE_DISTRIBUTION_P12_BASE64 APPLE_APPSTORE_PROFILE_BASE64 ASC_KEY_P8_BASE64
+
+    security cms -D -i "$signing_dir/app.mobileprovision" > "$signing_dir/profile.plist"
+    python3 - "$signing_dir" "$APPLE_TEAM_ID" "$bundle_id" <<'PY'
 import datetime
 import hashlib
 import pathlib
@@ -87,38 +122,39 @@ identity = hashlib.sha1(profile["DeveloperCertificates"][0]).hexdigest().upper()
 }))
 PY
 
-profile_uuid="$(cat "$signing_dir/profile-uuid")"
-profile_name="$(cat "$signing_dir/profile-name")"
-identity="$(cat "$signing_dir/identity")"
-for profile_dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
-    "$HOME/Library/MobileDevice/Provisioning Profiles"; do
-    mkdir -p "$profile_dir"
-    profile_path="$profile_dir/$profile_uuid.mobileprovision"
-    if [[ ! -e "$profile_path" ]]; then
-        cp "$signing_dir/app.mobileprovision" "$profile_path"
-        installed_profiles+=("$profile_path")
-    fi
-done
+    profile_uuid="$(cat "$signing_dir/profile-uuid")"
+    profile_name="$(cat "$signing_dir/profile-name")"
+    identity="$(cat "$signing_dir/identity")"
+    for profile_dir in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+        "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+        mkdir -p "$profile_dir"
+        profile_path="$profile_dir/$profile_uuid.mobileprovision"
+        if [[ ! -e "$profile_path" ]]; then
+            cp "$signing_dir/app.mobileprovision" "$profile_path"
+            installed_profiles+=("$profile_path")
+        fi
+    done
 
-keychain_password="$(openssl rand -hex 24)"
-security create-keychain -p "$keychain_password" "$keychain"
-security set-keychain-settings -lut 3600 "$keychain"
-security unlock-keychain -p "$keychain_password" "$keychain"
-curl --proto '=https' --fail --silent --show-error --max-time 20 \
-    'https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer' -o "$signing_dir/wwdr.cer"
-security import "$signing_dir/wwdr.cer" -k "$keychain" >/dev/null
-security import "$signing_dir/distribution.p12" -P "$APPLE_DISTRIBUTION_P12_PASSWORD" \
-    -T /usr/bin/codesign -t cert -f pkcs12 -k "$keychain" >/dev/null
-unset APPLE_DISTRIBUTION_P12_PASSWORD
-rm -f -- "$signing_dir/distribution.p12"
-security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
-security list-keychains -d user -s "$keychain"
-if ! security find-identity -v -p codesigning "$keychain" | grep -q "$identity"; then
-    echo "::error::The keychain has no valid signing identity matching the certificate embedded in the Aster profile."
-    exit 1
+    keychain_password="$(openssl rand -hex 24)"
+    security create-keychain -p "$keychain_password" "$keychain"
+    security set-keychain-settings -lut 3600 "$keychain"
+    security unlock-keychain -p "$keychain_password" "$keychain"
+    curl --proto '=https' --fail --silent --show-error --max-time 20 \
+        'https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer' -o "$signing_dir/wwdr.cer"
+    security import "$signing_dir/wwdr.cer" -k "$keychain" >/dev/null
+    security import "$signing_dir/distribution.p12" -P "$APPLE_DISTRIBUTION_P12_PASSWORD" \
+        -T /usr/bin/codesign -t cert -f pkcs12 -k "$keychain" >/dev/null
+    unset APPLE_DISTRIBUTION_P12_PASSWORD
+    rm -f -- "$signing_dir/distribution.p12"
+    security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+    security list-keychains -d user -s "$keychain"
+    if ! security find-identity -v -p codesigning "$keychain" | grep -q "$identity"; then
+        echo "::error::The keychain has no valid signing identity matching the certificate embedded in the Aster profile."
+        exit 1
+    fi
+    echo "Verified the trusted signing identity matches the Aster profile."
+    unset keychain_password
 fi
-echo "Verified the trusted signing identity matches the Aster profile."
-unset keychain_password
 
 # Fail closed if the installed Xcode cannot mark an upload as internal-only.
 xcode_help="$(xcodebuild -help 2>&1 || true)"
@@ -153,7 +189,7 @@ run_xcode() {
         else
             echo "::error::$action failed. Review Apple's build status and verify the Xcode signing configuration."
         fi
-        python3 - "$signing_dir/xcode.log" "$APPLE_TEAM_ID" "${ASC_KEY_ID:-}" "${ASC_ISSUER_ID:-}" "$profile_uuid" "$profile_name" "$identity" "$signing_dir" "$HOME" <<'PY'
+        python3 - "$signing_dir/xcode.log" "$APPLE_TEAM_ID" "${ASC_KEY_ID:-}" "${ASC_ISSUER_ID:-}" "${profile_uuid:-}" "${profile_name:-}" "${identity:-}" "$signing_dir" "$HOME" <<'PY'
 import pathlib
 import re
 import sys
@@ -192,17 +228,24 @@ PY
     fi
 }
 
-run_xcode "Archive" -project Aster.xcodeproj -scheme Aster -configuration Release \
-    -destination 'generic/platform=iOS' -archivePath "$signing_dir/Aster.xcarchive" \
-    DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" \
-    PROVISIONING_PROFILE_SPECIFIER="$profile_name" OTHER_CODE_SIGN_FLAGS="--keychain $keychain" \
-    CURRENT_PROJECT_VERSION="$build_number" archive
+if [[ "$signing_mode" == automatic && "${ASTER_VALIDATE_SIGNING_ONLY:-false}" != true ]]; then
+    run_xcode "Archive" -project Aster.xcodeproj -scheme Aster -configuration Release \
+        -destination 'generic/platform=iOS' -archivePath "$signing_dir/Aster.xcarchive" \
+        DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$build_number" \
+        CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO archive
+else
+    run_xcode "Archive" -project Aster.xcodeproj -scheme Aster -configuration Release \
+        -destination 'generic/platform=iOS' -archivePath "$signing_dir/Aster.xcarchive" \
+        DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$identity" \
+        PROVISIONING_PROFILE_SPECIFIER="$profile_name" OTHER_CODE_SIGN_FLAGS="--keychain $keychain" \
+        CURRENT_PROJECT_VERSION="$build_number" archive
 
-app="$signing_dir/Aster.xcarchive/Products/Applications/Aster.app"
-codesign --verify --strict "$app"
-if [[ "${ASTER_VALIDATE_SIGNING_ONLY:-false}" == true ]]; then
-    echo "Verified the signed Aster archive. No upload was performed."
-    exit 0
+    app="$signing_dir/Aster.xcarchive/Products/Applications/Aster.app"
+    codesign --verify --strict "$app"
+    if [[ "${ASTER_VALIDATE_SIGNING_ONLY:-false}" == true ]]; then
+        echo "Verified the signed Aster archive. No upload was performed."
+        exit 0
+    fi
 fi
 
 run_xcode "Internal TestFlight upload" -exportArchive -archivePath "$signing_dir/Aster.xcarchive" \

@@ -11,7 +11,12 @@ on:
         description: macOS image
         type: choice
         default: macos-26
-        options: [macos-26, macos-15-intel]
+        options: [macos-26, macos-latest, macos-15, macos-15-intel]
+      signing_mode:
+        description: Signing method for TestFlight upload
+        type: choice
+        default: automatic
+        options: [automatic, manual]
   workflow_run:
     workflows: [iOS Build and Test]
     types: [completed]
@@ -53,12 +58,13 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - name: Select Xcode 26 on macOS 15
-        if: inputs.runner == 'macos-15-intel'
+        if: startsWith(inputs.runner, 'macos-15')
         run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
       - name: Sign the archive and run the requested release action
         shell: bash
         env:
           ASTER_VALIDATE_SIGNING_ONLY: ${{ inputs.validate_signing_only || 'false' }}
+          ASTER_SIGNING_MODE: ${{ inputs.signing_mode || 'automatic' }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}

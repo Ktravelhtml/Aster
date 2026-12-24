@@ -19,7 +19,7 @@ struct AsterApp: App {
                 var mediaApp = unavailable
                 mediaApp.id = UUID()
                 data.categories[4].apps = [mediaApp]
-                data.categories[2].apps = (1...24).map {
+                data.categories[2].apps = (1...48).map {
                     LauncherApp(name: "Tool \($0)", launchURL: "aster-uitest-unhandled://open", iconReference: "wrench")
                 }
             }

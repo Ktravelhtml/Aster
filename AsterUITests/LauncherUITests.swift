@@ -57,7 +57,7 @@ final class LauncherUITests: XCTestCase {
         app.buttons["category-2"].tap()
         let first = app.buttons["app-Tool 1"]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
-        let last = app.buttons["app-Tool 24"]
+        let last = app.buttons["app-Tool 48"]
         let center = first.frame.midX
         let start = CGPoint(x: center, y: app.frame.minY + app.frame.height * 0.71)
         let end = CGPoint(x: center, y: app.frame.minY + app.frame.height * 0.34)
